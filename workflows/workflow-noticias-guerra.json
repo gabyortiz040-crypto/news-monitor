@@ -1,0 +1,442 @@
+{
+  "name": "Noticias de Guerra - Filtro IA (Cada Hora)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Ejecutar Cada Hora",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://newsapi.org/v2/everything",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "(war OR guerra OR conflict OR Ukraine OR Gaza OR military) AND (latest OR breaking OR urgent)"
+            },
+            {
+              "name": "language",
+              "value": "es,en"
+            },
+            {
+              "name": "sortBy",
+              "value": "publishedAt"
+            },
+            {
+              "name": "pageSize",
+              "value": "50"
+            },
+            {
+              "name": "from",
+              "value": "={{ $now.minus({ hours: 1 }).toISO() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-news",
+      "name": "Obtener Noticias de Guerra",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "newsapi_credential",
+          "name": "NewsAPI Credential"
+        }
+      },
+      "notes": "Busca noticias de guerra de la última hora usando NewsAPI. Necesitas API key de https://newsapi.org"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extraer artículos del response de NewsAPI\nconst articles = $input.item.json.articles || [];\n\n// Retornar cada artículo como un item separado\nreturn articles.map(article => ({\n  json: {\n    title: article.title,\n    description: article.description,\n    url: article.url,\n    source: article.source?.name || 'Desconocido',\n    publishedAt: article.publishedAt,\n    author: article.author,\n    content: article.content,\n    urlToImage: article.urlToImage\n  }\n}));"
+      },
+      "id": "extract-articles",
+      "name": "Extraer Artículos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ],
+      "notes": "Convierte el array de artículos en items individuales para procesamiento"
+    },
+    {
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "messages": {
+          "values": [
+            {
+              "message": "=Eres un analista de noticias experto. Debes evaluar la relevancia e importancia de la siguiente noticia sobre conflictos bélicos o guerra.\n\nNoticia:\nTítulo: {{ $json.title }}\nDescripción: {{ $json.description }}\nFuente: {{ $json.source }}\nContenido: {{ $json.content }}\n\nCRITERIOS DE RELEVANCIA:\n1. ALTA RELEVANCIA (9-10/10): Desarrollos mayores, escaladas significativas, víctimas masivas, decisiones políticas importantes, acuerdos de paz.\n2. MEDIA RELEVANCIA (6-8/10): Operaciones militares, declaraciones oficiales, situación humanitaria, cambios tácticos.\n3. BAJA RELEVANCIA (1-5/10): Opiniones, análisis sin nuevos datos, noticias repetitivas, rumores sin confirmar.\n\nResponde ÚNICAMENTE con un JSON en este formato:\n{\n  \"relevancia\": [número del 1-10],\n  \"categoria\": \"[ALTA/MEDIA/BAJA]\",\n  \"razon\": \"[explicación breve en español de por qué tiene esta relevancia]\",\n  \"resumen\": \"[resumen de la noticia en 2-3 líneas en español]\"\n}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "ai-filter",
+      "name": "Filtrar con IA",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [
+        900,
+        300
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai_credential",
+          "name": "OpenAI Credential"
+        }
+      },
+      "notes": "Usa IA para evaluar la relevancia de cada noticia (1-10). Requiere API key de OpenAI."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parsear el response de la IA\nconst aiResponse = $input.item.json.response || $input.item.json.text || '';\n\nlet evaluation;\ntry {\n  // Intentar parsear el JSON de la respuesta\n  const jsonMatch = aiResponse.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    evaluation = JSON.parse(jsonMatch[0]);\n  } else {\n    // Si no hay JSON válido, asignar valores por defecto\n    evaluation = {\n      relevancia: 5,\n      categoria: 'MEDIA',\n      razon: 'No se pudo evaluar automáticamente',\n      resumen: $json.description || $json.title\n    };\n  }\n} catch (error) {\n  evaluation = {\n    relevancia: 5,\n    categoria: 'MEDIA',\n    razon: 'Error al procesar evaluación',\n    resumen: $json.description || $json.title\n  };\n}\n\n// Combinar datos originales con evaluación de IA\nreturn {\n  json: {\n    ...evaluation,\n    titulo: $json.title,\n    url: $json.url,\n    fuente: $json.source,\n    fecha: $json.publishedAt,\n    imagen: $json.urlToImage\n  }\n};"
+      },
+      "id": "parse-ai-response",
+      "name": "Procesar Evaluación IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ],
+      "notes": "Parsea la respuesta JSON de la IA y combina con datos de la noticia"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.relevancia }}",
+              "rightValue": 6,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "filter-relevant",
+      "name": "Filtrar Relevantes (≥6)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        300
+      ],
+      "notes": "Solo pasa noticias con relevancia >= 6/10"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "noticias",
+        "options": {}
+      },
+      "id": "aggregate-news",
+      "name": "Agrupar Noticias",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        200
+      ],
+      "notes": "Agrupa todas las noticias filtradas en un solo item"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Obtener todas las noticias\nconst noticias = $input.item.json.noticias || [];\n\n// Ordenar por relevancia (mayor a menor)\nconst noticiasOrdenadas = noticias.sort((a, b) => b.relevancia - a.relevancia);\n\n// Tomar solo las top 10\nconst top10 = noticiasOrdenadas.slice(0, 10);\n\n// Contar por categoría\nconst stats = {\n  total: noticias.length,\n  alta: noticias.filter(n => n.categoria === 'ALTA').length,\n  media: noticias.filter(n => n.categoria === 'MEDIA').length\n};\n\n// Generar mensaje formateado\nlet mensaje = `📰 *REPORTE HORARIO DE NOTICIAS DE GUERRA*\\n`;\nmensaje += `📅 ${new Date().toLocaleString('es-ES')}\\n\\n`;\nmensaje += `📊 *Estadísticas:*\\n`;\nmensaje += `   • Total analizadas: ${stats.total}\\n`;\nmensaje += `   • Alta relevancia: ${stats.alta}\\n`;\nmensaje += `   • Media relevancia: ${stats.media}\\n\\n`;\nmensaje += `🔥 *TOP ${top10.length} NOTICIAS MÁS RELEVANTES:*\\n\\n`;\n\ntop10.forEach((noticia, index) => {\n  const emoji = noticia.categoria === 'ALTA' ? '🔴' : '🟡';\n  mensaje += `${emoji} *${index + 1}. ${noticia.titulo}*\\n`;\n  mensaje += `   📊 Relevancia: ${noticia.relevancia}/10\\n`;\n  mensaje += `   📝 ${noticia.resumen}\\n`;\n  mensaje += `   🔗 ${noticia.url}\\n`;\n  mensaje += `   📰 Fuente: ${noticia.fuente}\\n\\n`;\n});\n\nmensaje += `\\n---\\n💡 Automatizado por n8n + IA`;\n\nreturn {\n  json: {\n    mensaje,\n    noticias: top10,\n    stats\n  }\n};"
+      },
+      "id": "format-message",
+      "name": "Formatear Mensaje",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        200
+      ],
+      "notes": "Crea un mensaje formateado con las top 10 noticias ordenadas por relevancia"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0123456789",
+          "mode": "list",
+          "cachedResultName": "#noticias-guerra"
+        },
+        "text": "={{ $json.mensaje }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "id": "send-slack",
+      "name": "Enviar a Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2000,
+        100
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack_credential",
+          "name": "Slack Credential"
+        }
+      },
+      "notes": "Envía el reporte a un canal de Slack"
+    },
+    {
+      "parameters": {
+        "fromEmail": "noticias@tudominio.com",
+        "toEmail": "tu@email.com",
+        "subject": "=📰 Reporte Horario: {{ $json.stats.total }} noticias de guerra analizadas",
+        "emailType": "html",
+        "message": "=<!DOCTYPE html>\n<html>\n<head>\n  <style>\n    body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }\n    .header { background: #1a1a2e; color: white; padding: 20px; border-radius: 8px; }\n    .stats { background: #f0f0f0; padding: 15px; margin: 20px 0; border-radius: 8px; }\n    .noticia { border-left: 4px solid #ff6b6b; padding: 15px; margin: 15px 0; background: #fff; }\n    .noticia.alta { border-left-color: #ff0000; }\n    .noticia.media { border-left-color: #ffa500; }\n    .relevancia { display: inline-block; background: #4CAF50; color: white; padding: 3px 10px; border-radius: 12px; }\n  </style>\n</head>\n<body>\n  <div class=\"header\">\n    <h1>📰 Reporte Horario de Noticias de Guerra</h1>\n    <p>{{ new Date().toLocaleString('es-ES') }}</p>\n  </div>\n  \n  <div class=\"stats\">\n    <h3>📊 Estadísticas del Reporte</h3>\n    <ul>\n      <li>Total de noticias analizadas: <strong>{{ $json.stats.total }}</strong></li>\n      <li>Noticias de alta relevancia: <strong>{{ $json.stats.alta }}</strong></li>\n      <li>Noticias de media relevancia: <strong>{{ $json.stats.media }}</strong></li>\n    </ul>\n  </div>\n  \n  <h2>🔥 Top {{ $json.noticias.length }} Noticias Más Relevantes</h2>\n  \n  {{ $json.noticias.map((n, i) => `\n    <div class=\"noticia ${n.categoria.toLowerCase()}\">\n      <h3>${i + 1}. ${n.titulo}</h3>\n      <p><span class=\"relevancia\">Relevancia: ${n.relevancia}/10</span> <strong>${n.categoria}</strong></p>\n      <p><strong>Resumen:</strong> ${n.resumen}</p>\n      <p><strong>Razón:</strong> ${n.razon}</p>\n      <p><a href=\"${n.url}\" target=\"_blank\">Leer noticia completa</a> | Fuente: ${n.fuente}</p>\n    </div>\n  `).join('') }}\n  \n  <hr>\n  <p style=\"text-align: center; color: #666;\">💡 Automatizado por n8n + IA</p>\n</body>\n</html>",
+        "options": {}
+      },
+      "id": "send-email",
+      "name": "Enviar Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2000,
+        200
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "smtp_credential",
+          "name": "SMTP Credential"
+        }
+      },
+      "notes": "Envía un email HTML con el reporte de noticias"
+    },
+    {
+      "parameters": {
+        "content": "=📢 *{{ $json.stats.total }} noticias analizadas*\n\n{{ $json.noticias.slice(0, 3).map((n, i) => `${i+1}. ${n.titulo} (${n.relevancia}/10)`).join('\\n') }}",
+        "additionalFields": {
+          "title": "🔴 Noticias de Guerra - Alerta Horaria"
+        }
+      },
+      "id": "send-notification",
+      "name": "Notificación Push",
+      "type": "n8n-nodes-base.pushover",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        300
+      ],
+      "credentials": {
+        "pushoverApi": {
+          "id": "pushover_credential",
+          "name": "Pushover Credential"
+        }
+      },
+      "notes": "Envía notificación push a tu móvil (opcional, requiere Pushover)"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "no-news-handler",
+      "name": "Sin Noticias Relevantes",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1560,
+        400
+      ],
+      "notes": "Maneja el caso cuando no hay noticias relevantes"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  json: {\n    mensaje: `📰 Reporte Horario de Noticias de Guerra\\n\\n✅ Sin noticias relevantes (≥6/10) en la última hora.\\n\\nFecha: ${new Date().toLocaleString('es-ES')}`,\n    stats: {\n      total: 0,\n      alta: 0,\n      media: 0\n    },\n    noticias: []\n  }\n};"
+      },
+      "id": "no-news-message",
+      "name": "Mensaje Sin Noticias",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Ejecutar Cada Hora": {
+      "main": [
+        [
+          {
+            "node": "Obtener Noticias de Guerra",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener Noticias de Guerra": {
+      "main": [
+        [
+          {
+            "node": "Extraer Artículos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer Artículos": {
+      "main": [
+        [
+          {
+            "node": "Filtrar con IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar con IA": {
+      "main": [
+        [
+          {
+            "node": "Procesar Evaluación IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar Evaluación IA": {
+      "main": [
+        [
+          {
+            "node": "Filtrar Relevantes (≥6)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar Relevantes (≥6)": {
+      "main": [
+        [
+          {
+            "node": "Agrupar Noticias",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sin Noticias Relevantes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar Noticias": {
+      "main": [
+        [
+          {
+            "node": "Formatear Mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Mensaje": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Enviar Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notificación Push",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sin Noticias Relevantes": {
+      "main": [
+        [
+          {
+            "node": "Mensaje Sin Noticias",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensaje Sin Noticias": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2026-04-12T00:00:00.000Z",
+  "versionId": "1"
+}
